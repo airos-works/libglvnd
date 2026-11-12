@@ -23,6 +23,16 @@
 # MATERIALS OR THE USE OR OTHER DEALINGS IN THE MATERIALS.
 
 dep_be = cc.find_library('be')
+dep_game = cc.find_library('game')
+
+# air/OS: direct windows in frame buffer pixels on a scaled desktop
+# (B_DIRECT_DEVICE_PIXELS) and BDirectWindow::MarkDrawingBitsStale(). Haiku's
+# own headers (R1/beta6, for Summit there) have neither.
+hgl_args = []
+if meson.get_compiler('cpp').has_member('direct_buffer_info',
+    'drawing_bits_area', prefix : '#include <DirectWindow.h>')
+  hgl_args += '-DHAIKU_DIRECT_DEVICE_PIXELS'
+endif
 haiku_sysroot = meson.get_external_property('sys_root', '')
 
 libGL = shared_library(
@@ -36,10 +46,11 @@ libGL = shared_library(
     inc_include_hgl,
     haiku_sysroot + '/boot/system/develop/headers/private/shared'
   ],
+  cpp_args : hgl_args,
   link_args : '-Wl,-Bsymbolic',
   dependencies : [
     dep_dl, idep_gldispatch, idep_glapi_gl, idep_utils_misc,
-    dep_be
+    dep_be, dep_game
   ],
   version : '1.0.0',
   gnu_symbol_visibility : 'hidden',
