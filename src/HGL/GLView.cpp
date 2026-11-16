@@ -22,6 +22,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <dlfcn.h>
+#include <limits.h>
+#include <unistd.h>
 #include <math.h>
 #include <algorithm>
 
@@ -834,9 +836,38 @@ void BGLView::Display::LastReferenceReleased()
     dlclose(libEgl); libEgl = NULL;
 }
 
+/* Opens the libEGL of this libGL's own GL stack: the one next to it. Haiku's
+ * runtime loader hands out any library already loaded under the name asked
+ * for, wherever it came from, and a program can have two GL stacks loaded:
+ * a program that links Summit's web engine (summit_webkit) has the engine's
+ * private libEGL.so.1 before it draws into a BGLView, and opened by its name
+ * that one would render the program's views with the engine's Mesa
+ * (airos-works/haiku#131). By its path it is a library of its own. */
+static void*
+OpenOwnEgl()
+{
+    static const char kName[] = "libEGL.so.1";
+    Dl_info info;
+    if (dladdr((void*)&OpenOwnEgl, &info) != 0 && info.dli_fname != NULL) {
+        const char* slash = strrchr(info.dli_fname, '/');
+        if (slash != NULL) {
+            char path[PATH_MAX];
+            int length = snprintf(path, sizeof(path), "%.*s/%s",
+                (int)(slash - info.dli_fname), info.dli_fname, kName);
+            if (length > 0 && length < (int)sizeof(path)
+                && access(path, R_OK) == 0) {
+                void* library = dlopen(path, RTLD_LOCAL);
+                if (library != NULL)
+                    return library;
+            }
+        }
+    }
+    return dlopen(kName, RTLD_LOCAL);
+}
+
 status_t BGLView::Display::Init()
 {
-    libEgl = dlopen("libEGL.so.1", RTLD_LOCAL);
+    libEgl = OpenOwnEgl();
     if (libEgl == NULL) {
         fprintf(stderr, "[!] libEGL.so.1 not found\n");
         return B_ERROR;

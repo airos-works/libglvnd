@@ -451,6 +451,36 @@ static void CheckVendorExtensions(__EGLvendorInfo *vendor)
     }
 }
 
+#if defined(__HAIKU__)
+/*
+ * The path of the file of that name in the directory this library was loaded
+ * from, when there is one there; NULL otherwise.
+ */
+static char *PathNextToSelf(const char *name)
+{
+    Dl_info info;
+    const char *slash;
+    char *path = NULL;
+
+    if (dladdr((void *) PathNextToSelf, &info) == 0 || info.dli_fname == NULL) {
+        return NULL;
+    }
+    slash = strrchr(info.dli_fname, '/');
+    if (slash == NULL) {
+        return NULL;
+    }
+    if (glvnd_asprintf(&path, "%.*s/%s", (int) (slash - info.dli_fname),
+                info.dli_fname, name) < 0) {
+        return NULL;
+    }
+    if (access(path, R_OK) != 0) {
+        free(path);
+        return NULL;
+    }
+    return path;
+}
+#endif
+
 static __EGLvendorInfo *LoadVendor(const char *filename, const char *jsonPath)
 {
     char *absolutePath = NULL;
@@ -480,6 +510,17 @@ static __EGLvendorInfo *LoadVendor(const char *filename, const char *jsonPath)
         // filename is a bare SONAME, no special handling needed
         // e.g. libEGL_myvendor.so.0
         dlopenName = filename;
+#if defined(__HAIKU__)
+        // Haiku's runtime loader hands out any library already loaded under
+        // that name, wherever it came from. A program can have two GL stacks
+        // loaded, such as the system's and the private one of a web engine
+        // it links: a vendor library of that name next to this libEGL
+        // belongs to this stack, so it is opened by its path.
+        absolutePath = PathNextToSelf(filename);
+        if (absolutePath != NULL) {
+            dlopenName = absolutePath;
+        }
+#endif
     }
     else {
         char *slash;
