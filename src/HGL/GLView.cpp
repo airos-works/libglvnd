@@ -209,6 +209,8 @@ struct BGLView::Renderer {
     EGLSurface eglSurf = EGL_NO_SURFACE;
     uint32_t width = 0;
     uint32_t height = 0;
+    // frame buffer pixels per view pixel in width and height (1: view pixels)
+    float scale = 1;
 
     class BitmapHook: public ::BitmapHook {
     private:
@@ -251,6 +253,38 @@ device_scale()
 
     BScreen screen(B_MAIN_SCREEN_ID);
     return deviceScaleFunction(&screen);
+}
+
+
+/*! The pixels of the view's frame: the view's own, or with BGL_DEVICE_PIXELS
+    on a scaled desktop the frame buffer pixels it covers, counted as the
+    window system places the view (DirectPresent::_FillTarget()) and returned
+    with the scale they were counted at. The window is locked, or the view
+    is not attached yet.
+*/
+static void
+frame_size(BView *view, bool devicePixels, uint32_t &width, uint32_t &height,
+    float &scale)
+{
+    BRect frame = view->Bounds();
+    scale = 1;
+#ifdef HAIKU_DIRECT_DEVICE_PIXELS
+    if (devicePixels && getenv("HGL_NO_DEVICE_PIXELS") == NULL)
+        scale = device_scale();
+#endif
+    if (!(scale > 1)) {
+        scale = 1;
+        width = frame.IntegerWidth() + 1;
+        height = frame.IntegerHeight() + 1;
+        return;
+    }
+
+    for (BView *parent = view; parent != NULL; parent = parent->Parent())
+        parent->ConvertToParent(&frame);
+    width = (uint32_t)(floorf((frame.right + 1) * scale)
+        - floorf(frame.left * scale));
+    height = (uint32_t)(floorf((frame.bottom + 1) * scale)
+        - floorf(frame.top * scale));
 }
 
 
@@ -964,9 +998,8 @@ status_t BGLView::Renderer::Init()
         return B_ERROR;
     }
 
-    BRect viewFrame = view->Frame();
-    width = (uint32_t)viewFrame.Width() + 1;
-    height = (uint32_t)viewFrame.Height() + 1;
+    frame_size(view, (view->fOptions & BGL_DEVICE_PIXELS) != 0, width, height,
+        scale);
 
     // before the surface, which the EGL driver attaches to it
     DirectPresent::GL gl = {};
@@ -1196,11 +1229,25 @@ BGLView::Draw(BRect updateRect)
             // pixel doubles every other row and column (a one pixel line
             // turns one or two pixels wide); filtering keeps the image even,
             // as macOS and Wayland compositors do. Whole scales stay exact.
-            float scale = device_scale();
-            uint32 options = scale != floorf(scale) ? B_FILTER_BITMAP_BILINEAR : 0;
             BRect bounds = fRenderer->fBitmap->Bounds();
-            DrawBitmap(fRenderer->fBitmap.Get(), bounds, bounds, options);
-            region.Exclude(bounds);
+#ifdef HAIKU_DIRECT_DEVICE_PIXELS
+            if (fRenderer->scale > 1) {
+                // BGL_DEVICE_PIXELS: the frame has the frame buffer's pixels
+                // already, and goes there one to one
+                DrawBitmap(fRenderer->fBitmap.Get(), bounds, Bounds(),
+                    B_DEVICE_PIXEL_BITMAP);
+                region.Exclude(BRect(0, 0,
+                    ceilf((bounds.Width() + 1) / fRenderer->scale) - 1,
+                    ceilf((bounds.Height() + 1) / fRenderer->scale) - 1));
+            } else
+#endif
+            {
+                float scale = device_scale();
+                uint32 options = scale != floorf(scale)
+                    ? B_FILTER_BITMAP_BILINEAR : 0;
+                DrawBitmap(fRenderer->fBitmap.Get(), bounds, bounds, options);
+                region.Exclude(bounds);
+            }
         }
     }
     FillRegion(&region, B_SOLID_LOW);
@@ -1216,17 +1263,23 @@ BGLView::AttachedToWindow()
 {
     BView::AttachedToWindow();
 
+    uint32_t width = Bounds().IntegerWidth() + 1;
+    uint32_t height = Bounds().IntegerHeight() + 1;
     if (fRenderer != NULL) {
+        float scale;
+        frame_size(this, (fOptions & BGL_DEVICE_PIXELS) != 0, width, height,
+            scale);
         PthreadMutexLocker lock(&fRenderer->fLock);
-        fRenderer->width = Bounds().IntegerWidth() + 1;
-        fRenderer->height = Bounds().IntegerHeight() + 1;
+        fRenderer->width = width;
+        fRenderer->height = height;
+        fRenderer->scale = scale;
     }
     if (fRenderer != NULL && fRenderer->fDirect != NULL)
         fRenderer->fDirect->Attached();
 
     // Set default OpenGL viewport:
     LockGL();
-    glViewport(0, 0, Bounds().IntegerWidth() + 1, Bounds().IntegerHeight() + 1);
+    glViewport(0, 0, width, height);
     UnlockGL();
 }
 
@@ -1262,12 +1315,34 @@ void BGLView::FrameResized(float width, float height)
     BView::FrameResized(width, height);
 
     if (fRenderer != NULL) {
+        uint32_t frameWidth, frameHeight;
+        float scale;
+        frame_size(this, (fOptions & BGL_DEVICE_PIXELS) != 0, frameWidth,
+            frameHeight, scale);
         PthreadMutexLocker lock(&fRenderer->fLock);
-        fRenderer->width = (uint32_t)width + 1;
-        fRenderer->height = (uint32_t)height + 1;
+        fRenderer->width = frameWidth;
+        fRenderer->height = frameHeight;
+        fRenderer->scale = scale;
     }
     if (fRenderer != NULL && fRenderer->fDirect != NULL)
         fRenderer->fDirect->FrameResized();
+}
+
+
+void
+BGLView::DrawableSize(uint32* width, uint32* height)
+{
+    uint32 frameWidth = Bounds().IntegerWidth() + 1;
+    uint32 frameHeight = Bounds().IntegerHeight() + 1;
+    if (fRenderer != NULL) {
+        PthreadMutexLocker lock(&fRenderer->fLock);
+        frameWidth = fRenderer->width;
+        frameHeight = fRenderer->height;
+    }
+    if (width != NULL)
+        *width = frameWidth;
+    if (height != NULL)
+        *height = frameHeight;
 }
 
 

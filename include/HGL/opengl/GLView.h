@@ -25,6 +25,10 @@
 #define BGL_UNDERLAY		128
 #define BGL_STENCIL			512
 #define BGL_SHARE_CONTEXT	1024
+#define BGL_DEVICE_PIXELS	0x10000
+	// On a scaled desktop (BScreen::DeviceScale() above 1) the frame has
+	// the frame buffer's pixels, not the view's: DrawableSize() tells how
+	// many, and the program sets its viewport to that.
 
 
 #ifdef __cplusplus
@@ -56,6 +60,11 @@ public:
 
 			status_t		CopyPixelsOut(BPoint source, BBitmap *dest);
 			status_t		CopyPixelsIn(BBitmap *source, BPoint dest);
+
+			// The size of the frame in pixels: the view's size, or with
+			// BGL_DEVICE_PIXELS on a scaled desktop the frame buffer pixels
+			// the view covers.
+			void			DrawableSize(uint32* width, uint32* height);
 
 	// Mesa's GLenum is uint where Be's ones was ulong!
 	virtual	void			ErrorCallback(unsigned long errorCode);
