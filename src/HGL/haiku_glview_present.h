@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define HAIKU_GLVIEW_API_VERSION 1
+#define HAIKU_GLVIEW_API_VERSION 2
 #define HAIKU_GLVIEW_MAX_RECTS 64
 
 /* Where a frame goes, in frame buffer pixels. */
@@ -46,6 +46,14 @@ struct haiku_glview_target {
 	 * included, within the frame's place */
 	uint32_t rect_count;
 	int32_t rects[HAIKU_GLVIEW_MAX_RECTS * 4];
+};
+
+/* Frame buffer formats besides B_RGB32 and B_RGBA32 a driver can present
+ * into (accept_formats(), version 2). */
+enum {
+	/* B_RGB30: 10 bits each of blue, green and red from bit 0, in four
+	 * bytes (the boot frame buffer of Apple's Macs) */
+	HAIKU_GLVIEW_FORMAT_RGB30 = 1 << 0,
 };
 
 /* What a present did, for presented(). */
@@ -82,6 +90,12 @@ struct haiku_glview_api {
 	/* The GPU finished the copies of a HAIKU_GLVIEW_PRESENTED_ASYNC
 	 * present. Any thread. */
 	void (*completed)(void *window);
+
+	/* Version 2. The frame buffer formats (HAIKU_GLVIEW_FORMAT_*) the
+	 * driver can present into for the view, after attach(); without, only
+	 * B_RGB32 and B_RGBA32. The target does not say which one the frame
+	 * buffer has: the driver knows its frame buffer. */
+	void (*accept_formats)(void *window, uint32_t formats);
 };
 
 /* Exported by libGL. */

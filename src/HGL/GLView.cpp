@@ -150,6 +150,7 @@ private:
                                     haiku_glview_target* target);
     static  void                _Presented(void* window, int result);
     static  void                _Completed(void* window);
+    static  void                _AcceptFormats(void* window, uint32_t formats);
 
             bool                _FillTarget(haiku_glview_target* target);
             void                _MarkStale();
@@ -175,6 +176,7 @@ private:
             bool                fAskedForDevicePixels;
             bigtime_t           fLastMove;
             bool                fHeld;
+            uint32_t            fFormats;       // HAIKU_GLVIEW_FORMAT_*
 
             // copies the GPU has not finished
             pthread_mutex_t     fCopiesLock;
@@ -322,6 +324,7 @@ DirectPresent::DirectPresent(BGLView* view, void* window, const GL& gl)
     fAskedForDevicePixels(false),
     fLastMove(0),
     fHeld(false),
+    fFormats(0),
     fCopies(0),
     fPresentedDirectly(false),
     fPresentedCount(0),
@@ -613,7 +616,9 @@ DirectPresent::_FillTarget(haiku_glview_target* target)
     if (!fEnabled || !fConnected
         || (fInfo->buffer_state & B_DIRECT_MODE_MASK) == B_DIRECT_STOP
         || fInfo->bits == NULL || fInfo->bytes_per_row == 0
-        || (fInfo->pixel_format != B_RGB32 && fInfo->pixel_format != B_RGBA32)
+        || (fInfo->pixel_format != B_RGB32 && fInfo->pixel_format != B_RGBA32
+            && !(fInfo->pixel_format == B_RGB30
+                && (fFormats & HAIKU_GLVIEW_FORMAT_RGB30) != 0))
         || fInfo->clip_list_count == 0
         || system_time() - fLastMove < kSettleAfterMove)
         return false;
@@ -814,6 +819,17 @@ DirectPresent::_Completed(void* window)
 }
 
 
+/*static*/ void
+DirectPresent::_AcceptFormats(void* window, uint32_t formats)
+{
+    DirectPresent* self = _Find(window);
+    if (self == NULL)
+        return;
+    PthreadMutexLocker lock(&self->fLock);
+    self->fFormats = formats;
+}
+
+
 /*static*/ const struct haiku_glview_api*
 DirectPresent::Api()
 {
@@ -824,6 +840,7 @@ DirectPresent::Api()
         _Target,
         _Presented,
         _Completed,
+        _AcceptFormats,
     };
     return &api;
 }
